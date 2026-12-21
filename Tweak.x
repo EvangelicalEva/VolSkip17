@@ -17,11 +17,15 @@ enum { kMRTogglePlayPause = 2, kMRNextTrack = 4, kMRPreviousTrack = 5 };
 typedef Boolean (*MRSendCommandFn)(uint32_t cmd, id options);
 typedef void (*MRGetIsPlayingFn)(dispatch_queue_t q, void (^cb)(Boolean playing));
 typedef void (*MRRegisterFn)(dispatch_queue_t q);
+typedef void (*MRGetPIDFn)(dispatch_queue_t q, void (^cb)(int pid));
 
 static MRSendCommandFn   MRSend;
 static MRGetIsPlayingFn  MRGetIsPlaying;
+static MRGetPIDFn        MRGetPID;
 
 static BOOL gPlaying = NO;          // cached "something is playing"
+static BOOL gHasApp  = NO;          // an app has a now-playing session (playing OR paused)
+static BOOL gActive  = NO;          // gPlaying || gHasApp: when YES we intercept the buttons
 static BOOL gHeld[2];               // [0]=up, [1]=down currently held
 static BOOL gSwallowed[2];          // we swallowed this button's press-down
 static BOOL gBoth = NO;             // both buttons were down together
@@ -54,11 +58,21 @@ static void dbg(NSString *fmt, ...) {
 }
 
 static void refreshPlaying(void) {
-    if (!MRGetIsPlaying) return;
-    MRGetIsPlaying(dispatch_get_main_queue(), ^(Boolean playing) {
-        if ((BOOL)playing != gPlaying) dbg(@"playing changed -> %d", (int)playing);
-        gPlaying = playing;
-    });
+    if (MRGetIsPlaying) {
+        MRGetIsPlaying(dispatch_get_main_queue(), ^(Boolean playing) {
+            if ((BOOL)playing != gPlaying) dbg(@"playing changed -> %d", (int)playing);
+            gPlaying = playing;
+            gActive = gPlaying || gHasApp;
+        });
+    }
+    if (MRGetPID) {
+        MRGetPID(dispatch_get_main_queue(), ^(int pid) {
+            BOOL has = pid > 0;
+            if (has != gHasApp) dbg(@"now-playing app present -> %d (pid %d)", (int)has, pid);
+            gHasApp = has;
+            gActive = gPlaying || gHasApp;
+        });
+    }
 }
 
 static void haptic(void) {
@@ -93,12 +107,12 @@ static void armTimer(double delay) {
 // Returns YES if the press-down should be swallowed (not passed to %orig).
 static BOOL onDown(int idx) {
     if (gReplaying) return NO;
-    dbg(@"button %s DOWN, gPlaying=%d", idx ? "vol-down" : "vol-up", (int)gPlaying);
+    dbg(@"button %s DOWN, playing=%d hasApp=%d active=%d", idx ? "vol-down" : "vol-up", (int)gPlaying, (int)gHasApp, (int)gActive);
     refreshPlaying();
     BOOL other = gHeld[1 - idx] && gSwallowed[1 - idx];
     gHeld[idx] = YES;
-    gSwallowed[idx] = gPlaying;
-    if (!gPlaying) return NO;
+    gSwallowed[idx] = gActive;
+    if (!gActive) return NO;
     if (!other) {
         gHandled = NO;
         gBoth = NO;
@@ -158,6 +172,7 @@ static BOOL onUp(int idx, BOOL *replay) {
     if (h) {
         MRSend         = (MRSendCommandFn)dlsym(h, "MRMediaRemoteSendCommand");
         MRGetIsPlaying = (MRGetIsPlayingFn)dlsym(h, "MRMediaRemoteGetNowPlayingApplicationIsPlaying");
+        MRGetPID       = (MRGetPIDFn)dlsym(h, "MRMediaRemoteGetNowPlayingApplicationPID");
         MRRegisterFn reg = (MRRegisterFn)dlsym(h, "MRMediaRemoteRegisterForNowPlayingNotifications");
         if (reg) reg(dispatch_get_main_queue());
         [[NSNotificationCenter defaultCenter]
@@ -175,8 +190,8 @@ static BOOL onUp(int idx, BOOL *replay) {
 
     // Diagnostics: visible via `log stream` / Console / oslog on the device.
     Class c = objc_getClass("SBVolumeHardwareButtonActions");
-    NSLog(@"[VolSkip17] class present=%d, MRSend=%d, MRGetIsPlaying=%d",
-          c != nil, MRSend != NULL, MRGetIsPlaying != NULL);
+    dbg(@"class present=%d, MRSend=%d, MRGetIsPlaying=%d, MRGetPID=%d",
+        c != nil, MRSend != NULL, MRGetIsPlaying != NULL, MRGetPID != NULL);
     if (c) {
         SEL sels[] = { @selector(volumeIncreasePressDownWithModifiers:), @selector(volumeIncreasePressUp),
                        @selector(volumeDecreasePressDownWithModifiers:), @selector(volumeDecreasePressUp) };
