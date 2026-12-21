@@ -50,21 +50,6 @@ static void dbg(NSString *fmt, ...) {
     [fh closeFile];
 }
 
-static void dumpClass(const char *name, NSString *filter) {
-    Class c = objc_getClass(name);
-    if (!c) { dbg(@"class %s MISSING", name); return; }
-    unsigned n = 0;
-    Method *m = class_copyMethodList(c, &n);
-    NSMutableArray *a = [NSMutableArray array];
-    for (unsigned i = 0; i < n; i++) {
-        NSString *sel = NSStringFromSelector(method_getName(m[i]));
-        if (!filter || [sel rangeOfString:filter options:NSCaseInsensitiveSearch].location != NSNotFound)
-            [a addObject:sel];
-    }
-    free(m);
-    dbg(@"%s (%u methods, filter=%@): %@", name, n, filter ?: @"none", [a componentsJoinedByString:@" "]);
-}
-
 static void refreshPlaying(void) {
     if (!MRGetIsPlaying) return;
     MRGetIsPlaying(dispatch_get_main_queue(), ^(Boolean playing) {
