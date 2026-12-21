@@ -1,0 +1,9 @@
+Package: com.example.volskip17
+Name: VolSkip17
+Version: 2.0.0
+Architecture: iphoneos-arm
+Description: Hold Volume Up/Down to skip tracks, hold both for play/pause (iOS 15-17)
+Maintainer: you
+Author: you
+Section: Tweaks
+Depends: mobilesubstrate, firmware (>= 15.0)
