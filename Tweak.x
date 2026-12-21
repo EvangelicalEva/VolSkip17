@@ -9,7 +9,8 @@
 #import <dlfcn.h>
 #import <objc/runtime.h>
 
-#define HOLD_DELAY 0.45  // seconds before a press counts as "held"
+#define HOLD_DELAY 0.45   // seconds a single button must be held to skip
+#define COMBO_DELAY 0.22  // seconds both buttons must be down to play/pause
 
 enum { kMRTogglePlayPause = 2, kMRNextTrack = 4, kMRPreviousTrack = 5 };
 
@@ -23,6 +24,7 @@ static MRGetIsPlayingFn  MRGetIsPlaying;
 static BOOL gPlaying = NO;          // cached "something is playing"
 static BOOL gHeld[2];               // [0]=up, [1]=down currently held
 static BOOL gSwallowed[2];          // we swallowed this button's press-down
+static BOOL gBoth = NO;             // both buttons were down together
 static BOOL gHandled = NO;          // long-press action already fired
 static BOOL gReplaying = NO;        // we are re-injecting a short tap
 static long long gMods[2];          // modifiers from the last press-down
@@ -41,7 +43,8 @@ static void dbg(NSString *fmt, ...) {
     NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
     NSLog(@"[VolSkip17] %@", s);
-    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], s];
+    NSString *line = [NSString stringWithFormat:@"%@ [%.3f] %@\n", [NSDate date],
+                      fmod([[NSDate date] timeIntervalSince1970], 1000.0), s];
     NSString *path = @"/var/mobile/Documents/volskip17.log";
     NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
     if (!fh) { [line writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil]; return; }
@@ -79,9 +82,9 @@ static void longPressFired(void) {
                    dispatch_get_main_queue(), ^{ refreshPlaying(); });
 }
 
-static void armTimer(void) {
+static void armTimer(double delay) {
     NSUInteger g = ++gGen;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(HOLD_DELAY * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (g == gGen && !gHandled && (gHeld[0] || gHeld[1])) longPressFired();
     });
@@ -92,11 +95,18 @@ static BOOL onDown(int idx) {
     if (gReplaying) return NO;
     dbg(@"button %s DOWN, gPlaying=%d", idx ? "vol-down" : "vol-up", (int)gPlaying);
     refreshPlaying();
+    BOOL other = gHeld[1 - idx] && gSwallowed[1 - idx];
     gHeld[idx] = YES;
     gSwallowed[idx] = gPlaying;
     if (!gPlaying) return NO;
-    gHandled = NO;
-    armTimer();
+    if (!other) {
+        gHandled = NO;
+        gBoth = NO;
+        armTimer(HOLD_DELAY);
+    } else {
+        gBoth = YES;
+        if (!gHandled) armTimer(COMBO_DELAY);
+    }
     return YES;
 }
 
@@ -105,10 +115,11 @@ static BOOL onDown(int idx) {
 static BOOL onUp(int idx, BOOL *replay) {
     *replay = NO;
     dbg(@"button %s UP, swallowed=%d handled=%d", idx ? "vol-down" : "vol-up", (int)gSwallowed[idx], (int)gHandled);
+    if (gSwallowed[idx] && gBoth && !gHandled && gHeld[0] && gHeld[1]) longPressFired();
     gHeld[idx] = NO;
     BOOL wasSwallowed = gSwallowed[idx];
     gSwallowed[idx] = NO;
-    if (!gHeld[0] && !gHeld[1]) { ++gGen; BOOL h = gHandled; gHandled = NO; if (!wasSwallowed) return NO; if (h) return YES; *replay = YES; return YES; }
+    if (!gHeld[0] && !gHeld[1]) { ++gGen; gBoth = NO; BOOL h = gHandled; gHandled = NO; if (!wasSwallowed) return NO; if (h) return YES; *replay = YES; return YES; }
     if (!wasSwallowed) return NO;
     if (gHandled) return YES;
     *replay = YES;
