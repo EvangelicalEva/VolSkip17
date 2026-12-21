@@ -15,13 +15,13 @@ jobs:
           brew install ldid dpkg make
           echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
 
-          - name: Install Theos and SDKs
+      - name: Install Theos and SDKs
         run: |
           git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
           git clone --depth 1 https://github.com/theos/sdks.git "$HOME/sdks-tmp"
           cp -R "$HOME"/sdks-tmp/*.sdk "$HOME/theos/sdks/"
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
-          
+
       - name: Build
         run: make package FINALPACKAGE=1
 
